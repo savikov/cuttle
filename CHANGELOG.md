@@ -3,6 +3,7 @@
 ## 0.2.0-beta.1 — 2026-12-22
 
 - Replaced the app and menu bar icons with two rounded arrows following a circular path and styled the name as cuttle.
+- Fixed a transparent gap in the lower-right corner of the app icon.
 - Centered the menu below the status icon. The arrows slide down inside the menu bar button and return when the menu closes.
 - The arrows beside the menu title turn once on opening, with a soft motion blur. Reduce Motion uses a short fade instead.
 - Fixed a click on the highlighted chevron reopening the menu as it closed.
