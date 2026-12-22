@@ -3,8 +3,10 @@
 ## 0.2.0-beta.1 — 2026-12-22
 
 - Replaced the app and menu bar icons with two rounded arrows following a circular path and styled the name as cuttle.
-- Centered the new menu below the status icon, with a spring transition and a fade when Reduce Motion is on.
-- The arrows settle under the menu title. A highlighted chevron in the menu bar closes the panel.
+- Centered the menu below the status icon. The arrows slide down inside the menu bar button and return when the menu closes.
+- The arrows beside the menu title turn once on opening, with a soft motion blur. Reduce Motion uses a short fade instead.
+- Fixed a click on the highlighted chevron reopening the menu as it closed.
+- Kept the menu bar highlight the same size while pressing and releasing the button.
 - Kept Open Files, the drop target, Settings, and Quit available from the menu.
 - Lightened menu and workspace typography and moved the glass effect behind the content.
 

@@ -41,17 +41,16 @@ private enum StatusAction: String, CaseIterable {
 @MainActor final class StatusMenuController: NSObject, NSWindowDelegate {
     private let overlay: OverlayController
     private let presentation = StatusMenuPresentation()
-    private let closedIcon = StatusMenuController.statusIcon(expanded: false)
-    private let openIcon = StatusMenuController.statusIcon(expanded: true)
     private var statusItem: NSStatusItem?
     private var localMonitor: Any?
     private var globalMonitor: Any?
-    private var dismissal: Task<Void, Never>?
+    private var highlightTask: Task<Void, Never>?
     private var settingsWindow: NSWindow?
 
     private enum Layout {
+        static let highlightSize = CGSize(width: 48, height: 24)
         static let width: CGFloat = 288
-        static let height: CGFloat = 248
+        static let height: CGFloat = 224
         static let shadow: CGFloat = 20
         static let gap: CGFloat = 6
         static let edge: CGFloat = 8
@@ -79,49 +78,39 @@ private enum StatusAction: String, CaseIterable {
         return panel
     }()
 
+    private lazy var highlight: NSPanel = {
+        let window = NSPanel(contentRect: CGRect(origin: .zero, size: Layout.highlightSize),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        window.backgroundColor = .clear
+        window.isOpaque = false
+        window.hasShadow = false
+        window.hidesOnDeactivate = false
+        window.animationBehavior = .none
+        window.level = .popUpMenu
+        window.collectionBehavior = panel.collectionBehavior
+        window.setAccessibilityElement(false)
+        return window
+    }()
+
     init(overlay: OverlayController) {
         self.overlay = overlay
     }
 
     func install() {
-        let item = NSStatusBar.system.statusItem(withLength: 36)
+        // macOS adds ten points of highlight on each side of the status item.
+        let item = NSStatusBar.system.statusItem(withLength: Layout.highlightSize.width - 20)
         statusItem = item
         guard let button = item.button else { return }
-        button.image = closedIcon
+        let icon = StatusIconHost(rootView: StatusButtonIcon(presentation: presentation))
+        icon.frame = button.bounds
+        icon.autoresizingMask = [.width, .height]
+        button.addSubview(icon)
         button.toolTip = "cuttle"
         button.setAccessibilityLabel("cuttle")
         button.setAccessibilityValue("Collapsed")
         button.target = self
         button.action = #selector(toggle(_:))
-    }
-
-    private static func statusIcon(expanded: Bool) -> NSImage {
-        let icon = NSImage(size: NSSize(width: 34, height: 22), flipped: true) { rect in
-            guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            if expanded {
-                let pill = rect.insetBy(dx: 1, dy: 1)
-                context.setFillColor(NSColor.black.withAlphaComponent(0.18).cgColor)
-                context.addPath(CGPath(roundedRect: pill, cornerWidth: pill.height / 2,
-                                       cornerHeight: pill.height / 2, transform: nil))
-                context.fillPath()
-                context.setStrokeColor(NSColor.black.cgColor)
-                context.setLineWidth(1.55)
-                context.setLineCap(.round)
-                context.setLineJoin(.round)
-                context.move(to: CGPoint(x: rect.midX - 3.5, y: rect.midY + 1.5))
-                context.addLine(to: CGPoint(x: rect.midX, y: rect.midY - 2))
-                context.addLine(to: CGPoint(x: rect.midX + 3.5, y: rect.midY + 1.5))
-                context.strokePath()
-            } else {
-                let mark = CGRect(x: rect.midX - 10.5, y: rect.midY - 10.5, width: 21, height: 21)
-                context.setFillColor(NSColor.black.cgColor)
-                context.addPath(ConversionArrows().path(in: mark).cgPath)
-                context.fillPath()
-            }
-            return true
-        }
-        icon.isTemplate = true
-        return icon
+        button.sendAction(on: .leftMouseDown)
     }
 
     @objc private func toggle(_ button: NSStatusBarButton) {
@@ -139,46 +128,64 @@ private enum StatusAction: String, CaseIterable {
         let top = min(anchor.minY, available.maxY) - Layout.gap
         let origin = CGPoint(x: left - Layout.shadow, y: top - panel.frame.height)
 
-        dismissal?.cancel()
         panel.setFrameOrigin(origin)
         panel.ignoresMouseEvents = false
         panel.makeKeyAndOrderFront(nil)
-        button.image = openIcon
+        let darkBar = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let y = anchor.midY - 1
+        highlight.setFrameOrigin(CGPoint(x: anchor.midX - Layout.highlightSize.width / 2,
+                                         y: y - Layout.highlightSize.height / 2))
+        highlight.contentView = NSHostingView(rootView: Capsule().fill((darkBar ? Color.white : .black).opacity(0.12)))
+        // The menu bar draws its own highlight until the physical mouse button is released.
+        highlight.alphaValue = 0
+        highlight.orderFrontRegardless()
+        highlightTask = Task { [weak self] in
+            while NSEvent.pressedMouseButtons & 1 != 0 {
+                do { try await Task.sleep(for: .milliseconds(5)) } catch { return }
+            }
+            guard !Task.isCancelled, let self, self.presentation.isVisible else { return }
+            self.highlight.alphaValue = 1
+        }
         button.setAccessibilityValue("Expanded")
         startMonitoring()
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(duration: 0.35, bounce: 0.04)) {
+        withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .timingCurve(0.28, 0.08, 0.18, 1, duration: 0.27)) {
             presentation.isVisible = true
         }
     }
 
-    func close(animated: Bool = true) {
+    func close() {
         guard presentation.isVisible else { return }
         stopMonitoring()
         panel.ignoresMouseEvents = true
-        statusItem?.button?.image = closedIcon
+        highlightTask?.cancel()
+        highlight.orderOut(nil)
         statusItem?.button?.setAccessibilityValue("Collapsed")
-        let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.12 : 0.19
-        if animated {
-            withAnimation(.easeIn(duration: duration)) { presentation.isVisible = false }
-            dismissal = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(duration))
-                guard !Task.isCancelled else { return }
-                self?.panel.orderOut(nil)
-            }
-        } else {
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let motion: Animation = reduceMotion ? .easeOut(duration: 0.12) : .timingCurve(0.25, 0.05, 0.18, 1, duration: 0.26)
+        withAnimation(motion, completionCriteria: .removed) {
             presentation.isVisible = false
-            panel.orderOut(nil)
+        } completion: { [weak self] in
+            guard let self, !self.presentation.isVisible else { return }
+            self.panel.orderOut(nil)
         }
     }
 
+    private var pointerOverButton: Bool {
+        guard let button = statusItem?.button, let window = button.window else { return false }
+        let rect = window.convertToScreen(button.convert(button.bounds, to: nil))
+        return rect.insetBy(dx: -10, dy: -1).contains(NSEvent.mouseLocation)
+    }
+
     func windowDidResignKey(_ notification: Notification) {
+        // A press on the status item can take focus before its action is delivered.
+        guard !pointerOverButton else { return }
         close()
     }
 
     private func perform(_ action: StatusAction) {
         guard action.isEnabled(overlay: overlay) else { return }
-        close(animated: false)
+        close()
         switch action {
         case .openFiles: overlay.openFiles()
         case .dropTarget: overlay.toggleTarget()
@@ -221,13 +228,19 @@ private enum StatusAction: String, CaseIterable {
                     self.perform(action)
                     return nil
                 }
-            } else if event.window !== self.panel, event.window !== self.statusItem?.button?.window {
+            } else if event.window === self.highlight {
+                self.close()
+                return nil
+            } else if event.window !== self.panel, !self.pointerOverButton {
                 self.close()
             }
             return event
         }
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: buttons) { [weak self] _ in
-            Task { @MainActor in self?.close() }
+            Task { @MainActor in
+                guard let self, !self.pointerOverButton else { return }
+                self.close()
+            }
         }
     }
 
@@ -239,30 +252,79 @@ private enum StatusAction: String, CaseIterable {
     }
 }
 
+private final class StatusIconHost: NSHostingView<StatusButtonIcon> {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+private struct StatusButtonIcon: View {
+    @ObservedObject var presentation: StatusMenuPresentation
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let open = presentation.isVisible
+        ZStack {
+            CuttleMark(size: 21)
+                .offset(y: open && !reduceMotion ? 20 : 0)
+                .opacity(open ? 0 : 1)
+            Image(systemName: "chevron.up")
+                .font(.system(size: 10, weight: .semibold))
+                .offset(y: open || reduceMotion ? 0 : -14)
+                .opacity(open ? 1 : 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .foregroundStyle(.primary)
+        .clipShape(Capsule())
+        .accessibilityHidden(true)
+    }
+}
+
+private struct TurningArrows: View, Animatable {
+    var turns: Double
+    var animatableData: Double {
+        get { turns }
+        set { turns = newValue }
+    }
+
+    var body: some View {
+        // Sample along the arc of rotation. The two soft edges disappear at rest.
+        let motion = abs(sin(turns * .pi))
+        ZStack {
+            CuttleMark(size: 24).rotationEffect(.degrees(-5 * motion)).opacity(0.20 * motion)
+            CuttleMark(size: 24).opacity(1 - 0.32 * motion)
+            CuttleMark(size: 24).rotationEffect(.degrees(5 * motion)).opacity(0.20 * motion)
+        }
+        .rotationEffect(.degrees(360 * turns))
+        .blur(radius: 0.35 * motion)
+    }
+}
+
 private struct StatusMenuView: View {
     @ObservedObject var overlay: OverlayController
     @ObservedObject var presentation: StatusMenuPresentation
     let perform: (StatusAction) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var turns = 0.0
     @AppStorage("surface") private var surface = "system"
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: PanelChrome.large, style: .continuous)
         VStack(spacing: 8) {
-            ZStack(alignment: .top) {
-                CuttleMark(size: 53)
-                    .foregroundStyle(.primary)
-                    .opacity(presentation.isVisible ? 0.18 : 0.80)
-                    .scaleEffect(presentation.isVisible || reduceMotion ? 1 : 0.38)
-                    .offset(y: presentation.isVisible || reduceMotion ? 15 : -23)
+            HStack(spacing: 8) {
+                TurningArrows(turns: turns)
+                    .foregroundStyle(.primary.opacity(0.84))
+                    .onChange(of: presentation.isVisible, initial: true) { _, open in
+                        guard open, !reduceMotion else { return }
+                        withAnimation(.timingCurve(0.38, 0.02, 0.16, 1, duration: 0.78).delay(0.06)) {
+                            turns += 1
+                        }
+                    }
                 Text("cuttle")
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(.primary.opacity(0.92))
-                    .padding(.top, 5)
                     .accessibilityAddTraits(.isHeader)
             }
-            .frame(height: 56, alignment: .top)
+            .frame(height: 32)
 
             VStack(spacing: 2) {
                 ForEach(StatusAction.allCases, id: \.self) { action in
@@ -301,8 +363,11 @@ private struct StatusMenuView: View {
                 .blur(radius: 9).offset(y: 5)
                 .allowsHitTesting(false)
         }
-        .scaleEffect(presentation.isVisible || reduceMotion ? 1 : 0.62, anchor: .top)
+        .scaleEffect(presentation.isVisible || reduceMotion ? 1 : 0.32, anchor: .top)
         .opacity(presentation.isVisible ? 1 : 0)
+        .animation(reduceMotion ? .easeOut(duration: 0.12) :
+            .timingCurve(0.2, 0.76, 0.22, 1, duration: presentation.isVisible ? 0.34 : 0.22),
+            value: presentation.isVisible)
         .allowsHitTesting(presentation.isVisible)
         .accessibilityHidden(!presentation.isVisible)
     }
