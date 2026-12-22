@@ -41,6 +41,8 @@ private enum StatusAction: String, CaseIterable {
 @MainActor final class StatusMenuController: NSObject, NSWindowDelegate {
     private let overlay: OverlayController
     private let presentation = StatusMenuPresentation()
+    private let closedIcon = StatusMenuController.statusIcon(expanded: false)
+    private let openIcon = StatusMenuController.statusIcon(expanded: true)
     private var statusItem: NSStatusItem?
     private var localMonitor: Any?
     private var globalMonitor: Any?
@@ -49,7 +51,7 @@ private enum StatusAction: String, CaseIterable {
 
     private enum Layout {
         static let width: CGFloat = 288
-        static let height: CGFloat = 224
+        static let height: CGFloat = 248
         static let shadow: CGFloat = 20
         static let gap: CGFloat = 6
         static let edge: CGFloat = 8
@@ -82,22 +84,44 @@ private enum StatusAction: String, CaseIterable {
     }
 
     func install() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let item = NSStatusBar.system.statusItem(withLength: 36)
         statusItem = item
         guard let button = item.button else { return }
-        let icon = NSImage(size: NSSize(width: 19, height: 19), flipped: true) { rect in
+        button.image = closedIcon
+        button.toolTip = "cuttle"
+        button.setAccessibilityLabel("cuttle")
+        button.setAccessibilityValue("Collapsed")
+        button.target = self
+        button.action = #selector(toggle(_:))
+    }
+
+    private static func statusIcon(expanded: Bool) -> NSImage {
+        let icon = NSImage(size: NSSize(width: 34, height: 22), flipped: true) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            context.setFillColor(NSColor.black.cgColor)
-            context.addPath(ConversionArrows().path(in: rect).cgPath)
-            context.fillPath()
+            if expanded {
+                let pill = rect.insetBy(dx: 1, dy: 1)
+                context.setFillColor(NSColor.black.withAlphaComponent(0.18).cgColor)
+                context.addPath(CGPath(roundedRect: pill, cornerWidth: pill.height / 2,
+                                       cornerHeight: pill.height / 2, transform: nil))
+                context.fillPath()
+                context.setStrokeColor(NSColor.black.cgColor)
+                context.setLineWidth(1.55)
+                context.setLineCap(.round)
+                context.setLineJoin(.round)
+                context.move(to: CGPoint(x: rect.midX - 3.5, y: rect.midY + 1.5))
+                context.addLine(to: CGPoint(x: rect.midX, y: rect.midY - 2))
+                context.addLine(to: CGPoint(x: rect.midX + 3.5, y: rect.midY + 1.5))
+                context.strokePath()
+            } else {
+                let mark = CGRect(x: rect.midX - 10.5, y: rect.midY - 10.5, width: 21, height: 21)
+                context.setFillColor(NSColor.black.cgColor)
+                context.addPath(ConversionArrows().path(in: mark).cgPath)
+                context.fillPath()
+            }
             return true
         }
         icon.isTemplate = true
-        button.image = icon
-        button.toolTip = "cuttle"
-        button.setAccessibilityLabel("cuttle")
-        button.target = self
-        button.action = #selector(toggle(_:))
+        return icon
     }
 
     @objc private func toggle(_ button: NSStatusBarButton) {
@@ -119,6 +143,8 @@ private enum StatusAction: String, CaseIterable {
         panel.setFrameOrigin(origin)
         panel.ignoresMouseEvents = false
         panel.makeKeyAndOrderFront(nil)
+        button.image = openIcon
+        button.setAccessibilityValue("Expanded")
         startMonitoring()
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(duration: 0.35, bounce: 0.04)) {
@@ -130,6 +156,8 @@ private enum StatusAction: String, CaseIterable {
         guard presentation.isVisible else { return }
         stopMonitoring()
         panel.ignoresMouseEvents = true
+        statusItem?.button?.image = closedIcon
+        statusItem?.button?.setAccessibilityValue("Collapsed")
         let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.12 : 0.19
         if animated {
             withAnimation(.easeIn(duration: duration)) { presentation.isVisible = false }
@@ -222,14 +250,19 @@ private struct StatusMenuView: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: PanelChrome.large, style: .continuous)
         VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                CuttleMark(size: 24)
+            ZStack(alignment: .top) {
+                CuttleMark(size: 53)
+                    .foregroundStyle(.primary)
+                    .opacity(presentation.isVisible ? 0.18 : 0.80)
+                    .scaleEffect(presentation.isVisible || reduceMotion ? 1 : 0.38)
+                    .offset(y: presentation.isVisible || reduceMotion ? 15 : -23)
                 Text("cuttle")
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(.primary.opacity(0.92))
+                    .padding(.top, 5)
+                    .accessibilityAddTraits(.isHeader)
             }
-            .accessibilityAddTraits(.isHeader)
-            .frame(height: 32)
+            .frame(height: 56, alignment: .top)
 
             VStack(spacing: 2) {
                 ForEach(StatusAction.allCases, id: \.self) { action in
