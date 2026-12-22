@@ -19,7 +19,7 @@ let package = Package(
             path: ".",
             exclude: [
                 "App/Assets.xcassets", "Converter.xcodeproj", "Scripts", "Tests", "Vendor", "docs",
-                "CHANGELOG.md", "CONTRIBUTING.md", "LICENSE", "README.md", "SECURITY.md",
+                "AGENTS.md", "CHANGELOG.md", "CONTRIBUTING.md", "LICENSE", "README.md", "SECURITY.md",
                 "THIRD_PARTY_NOTICES.md", "project.yml"
             ],
             sources: ["App", "Core", "Engines"]
